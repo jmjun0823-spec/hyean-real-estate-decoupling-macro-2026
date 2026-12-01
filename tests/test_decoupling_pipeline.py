@@ -19,7 +19,7 @@ def test_poterba_user_cost_exact_identity():
     assert np.isclose(uc[0], 0.90, atol=1e-9)
 
 
-def test_all_18_claims_and_outputs_verified(tmp_path: Path):
+def test_all_18_claims_and_regressions_verified(tmp_path: Path):
     panel = build_historical_housing_macro_panel(cfg=DEFAULT_CONFIG, use_live_proxies=False)
     assert len(panel) == 144
 
@@ -28,7 +28,9 @@ def test_all_18_claims_and_outputs_verified(tmp_path: Path):
     assert res.verification_audit["total_claims"] == 18
     assert res.verification_audit["verified_count"] == 18
     assert res.verification_audit["all_claims_verified"] is True
+    assert res.verification_audit["all_regression_tests_passed"] is True
     assert (res.claims_summary_table["status"] == "VERIFIED").all()
+    assert res.supply_demand_tests["passed"].all()
 
     build_all_artifacts(res, output_dir=tmp_path)
     expected_files = [
