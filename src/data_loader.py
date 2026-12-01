@@ -8,17 +8,104 @@ import pandas as pd
 from config.universe_config import AnalysisUniverseConfig, DEFAULT_CONFIG
 from src.market_data_fetcher import fetch_macro_market_proxies
 
+EXTERNAL_NUMERIC_COLUMNS = [
+    "base_rate",
+    "mortgage_rate_rm",
+    "jeonse_loan_rate",
+    "deposit_rate_rd",
+    "conversion_rate_rho",
+    "expected_cap_gain_pie",
+    "risk_premium_gamma",
+    "housing_starts_idx",
+    "move_in_supply_idx",
+    "multi_owner_tax_idx",
+    "dsr_constraint_idx",
+    "demand_shift_ratio",
+    "bid_ask_spread_pct",
+    "tx_volume_idx",
+    "pure_jeonse_scarcity_idx",
+    "banjeonse_share_pct",
+    "jeonse_ratio_pct",
+    "sale_price_idx",
+    "jeonse_price_idx",
+    "wolse_price_idx",
+]
+
+
+def merge_external_actual_csv(
+    base_df: pd.DataFrame,
+    actual_csv_path: Path,
+    cfg: AnalysisUniverseConfig = DEFAULT_CONFIG,
+) -> pd.DataFrame:
+    """
+    외부 실측 CSV(예: ECOS 금리, 실거래/KB/한국부동산원 지수, HUG 전세가율)를
+    기존 패널에 date 기준으로 결합하고, 실측 반영 지표와 수익률을 재계산함.
+    """
+    path = Path(actual_csv_path)
+    if not path.exists():
+        raise FileNotFoundError(f"External actual CSV not found: {path}")
+
+    ext = pd.read_csv(path)
+    if "date" not in ext.columns:
+        raise ValueError("External actual CSV must contain a 'date' column (YYYY-MM-DD).")
+
+    ext["date"] = pd.to_datetime(ext["date"]).dt.to_period("M").dt.to_timestamp()
+    ext = ext.sort_values("date").drop_duplicates(subset=["date"], keep="last").reset_index(drop=True)
+
+    # 실측 CSV에만 있는 새로운 날짜 구간이 있으면 패널 날짜 축을 확장
+    all_dates = pd.date_range(
+        min(base_df["date"].min(), ext["date"].min()),
+        max(base_df["date"].max(), ext["date"].max()),
+        freq="MS",
+    )
+    merged = pd.DataFrame({"date": all_dates}).merge(base_df, on="date", how="left")
+    merged = merged.ffill().bfill()
+
+    matched_cols = []
+    for col in EXTERNAL_NUMERIC_COLUMNS:
+        if col in ext.columns:
+            ext_series = ext.set_index("date")[col].reindex(merged["date"])
+            ext_vals = pd.to_numeric(ext_series, errors="coerce")
+            has_actual = ext_vals.notna().to_numpy()
+            if has_actual.any():
+                merged[col] = np.where(has_actual, ext_vals.to_numpy(), merged[col].to_numpy())
+                matched_cols.append(col)
+
+    merged["year"] = merged["date"].dt.year
+    merged["regime"] = np.where(
+        merged["base_rate"] >= cfg.rules.target_base_rate,
+        "tight_325bps_inversion",
+        "pre_tightening",
+    )
+    merged["inversion_spread_rm_minus_rho"] = (
+        merged["jeonse_loan_rate"] - merged["conversion_rate_rho"]
+    )
+    merged["sale_ret_pct"] = merged["sale_price_idx"].pct_change().fillna(0.0) * 100.0
+    merged["jeonse_ret_pct"] = merged["jeonse_price_idx"].pct_change().fillna(0.0) * 100.0
+    merged["wolse_ret_pct"] = merged["wolse_price_idx"].pct_change().fillna(0.0) * 100.0
+    merged["decoupling_spread_pctp"] = merged["wolse_ret_pct"] - merged["sale_ret_pct"]
+    merged["data_source_mode"] = (
+        f"HYBRID_ACTUAL_CSV({','.join(matched_cols)})" if matched_cols else "CALIBRATED_MODEL"
+    )
+    return merged
+
 
 def build_historical_housing_macro_panel(
     cfg: AnalysisUniverseConfig = DEFAULT_CONFIG,
     use_live_proxies: bool = True,
     csv_override_path: Optional[Path] = None,
+    actual_data_csv: Optional[Path] = None,
 ) -> pd.DataFrame:
     """
-    2015-01 ~ 2026-12 (144개월) 거시금리·매매·전세·반전세·월세·착공/입주·호가 스프레드 장기 패널 생성.
+    2015-01 ~ 2026-12 (144개월) 장기 패널 생성 및 외부 실측 CSV 결합.
+    - csv_override_path: 기존 전체 패널 CSV 교체용
+    - actual_data_csv: 실측 데이터(ECOS/실거래/HUG 등) 부분·전체 결합용
     """
     if csv_override_path and Path(csv_override_path).exists():
-        return pd.read_csv(csv_override_path, parse_dates=["date"]).sort_values("date").reset_index(drop=True)
+        df = pd.read_csv(csv_override_path, parse_dates=["date"]).sort_values("date").reset_index(drop=True)
+        if actual_data_csv:
+            return merge_external_actual_csv(df, actual_data_csv, cfg=cfg)
+        return df
 
     rng = np.random.default_rng(cfg.random_seed)
     dates = pd.date_range(cfg.start_date, cfg.end_date, freq="MS")
@@ -128,11 +215,18 @@ def build_historical_housing_macro_panel(
         inv_gap = max(0.0, jeonse_loan_rate[t] - conversion_rate[t])
 
         ret_jeonse = excess_rental_demand - 0.06 * inv_gap + rng.normal(0, 0.0022)
-        ret_wolse = excess_rental_demand + 0.55 * inv_gap + 0.00012 * pure_jeonse_scarcity_idx[t] + rng.normal(0, 0.0020)
+        ret_wolse = (
+            excess_rental_demand
+            + 0.55 * inv_gap
+            + 0.00012 * pure_jeonse_scarcity_idx[t]
+            + rng.normal(0, 0.0020)
+        )
 
         p_jeonse[t] = p_jeonse[t - 1] * (1.0 + ret_jeonse)
         p_wolse[t] = p_wolse[t - 1] * (1.0 + ret_wolse)
-        jeonse_ratio_pct[t] = np.clip(jeonse_ratio_pct[t - 1] * (1.0 + ret_jeonse - ret_sale), 52.0, 78.0)
+        jeonse_ratio_pct[t] = np.clip(
+            jeonse_ratio_pct[t - 1] * (1.0 + ret_jeonse - ret_sale), 52.0, 78.0
+        )
 
     df = pd.DataFrame({
         "date": dates,
@@ -165,11 +259,15 @@ def build_historical_housing_macro_panel(
         "decoupling_spread_pctp": (
             pd.Series(p_wolse).pct_change().fillna(0.0) - pd.Series(p_sale).pct_change().fillna(0.0)
         ) * 100.0,
+        "data_source_mode": "CALIBRATED_MODEL",
     })
 
     if use_live_proxies:
         proxies = fetch_macro_market_proxies(cfg.start_date, cfg.end_date, cfg.proxies)
         if proxies is not None and not proxies.empty:
             df = df.merge(proxies, left_on="date", right_index=True, how="left")
+
+    if actual_data_csv:
+        df = merge_external_actual_csv(df, actual_data_csv, cfg=cfg)
 
     return df
