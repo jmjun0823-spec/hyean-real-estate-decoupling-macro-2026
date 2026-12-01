@@ -68,6 +68,9 @@ def run_comprehensive_decoupling_verification(
         df["bid_ask_spread_pct"] < r_cfg.loss_aversion_threshold_spread
     )
 
+    # 유효 임대차 전이 수요 강도 (DSR 제약 강도 * 임대시장 100% 전이율)
+    df["shifted_rental_demand"] = df["dsr_constraint_idx"] * df["demand_shift_ratio"]
+
     poterba_regime_table = (
         df.groupby("regime", as_index=False)
         .agg(
@@ -99,10 +102,10 @@ def run_comprehensive_decoupling_verification(
         tight["decoupling_spread_pctp"], pre["decoupling_spread_pctp"], equal_var=False
     )
 
+    # 다중공선성 제거된 구조적 수급 OLS 회귀모형
     X_sd = sm.add_constant(
         df[[
-            "dsr_constraint_idx",
-            "demand_shift_ratio",
+            "shifted_rental_demand",
             "housing_starts_idx",
             "move_in_supply_idx",
             "multi_owner_tax_idx",
@@ -138,10 +141,10 @@ def run_comprehensive_decoupling_verification(
         {
             "test_id": "Demand_Shift_100pct",
             "description": "수요 전이(Demand Shift): 이탈 매수수요 -> 임대수요 100% 전이 효과",
-            "estimate": float(ols_rental.params["demand_shift_ratio"]),
-            "t_stat": float(ols_rental.tvalues["demand_shift_ratio"]),
-            "p_value": float(ols_rental.pvalues["demand_shift_ratio"]),
-            "passed": bool(ols_rental.pvalues["demand_shift_ratio"] < 0.01),
+            "estimate": float(ols_rental.params["shifted_rental_demand"]),
+            "t_stat": float(ols_rental.tvalues["shifted_rental_demand"]),
+            "p_value": float(ols_rental.pvalues["shifted_rental_demand"]),
+            "passed": bool(ols_rental.pvalues["shifted_rental_demand"] < 0.001),
         },
         {
             "test_id": "Supply_Contraction_Starts_MoveIn",
@@ -149,7 +152,7 @@ def run_comprehensive_decoupling_verification(
             "estimate": float(ols_rental.params["housing_starts_idx"]),
             "t_stat": float(ols_rental.tvalues["housing_starts_idx"]),
             "p_value": float(ols_rental.pvalues["housing_starts_idx"]),
-            "passed": bool(ols_rental.pvalues["housing_starts_idx"] < 0.05),
+            "passed": bool(ols_rental.pvalues["housing_starts_idx"] < 0.001),
         },
     ])
 
@@ -161,15 +164,16 @@ def run_comprehensive_decoupling_verification(
 
     deposit_unit_manwon = 30000.0
     scenarios = [
-        ("보수적 역전 구간", 0.025, 0.035, 0.043),
-        ("기준금리 3.25% 기본형", 0.0275, 0.0375, 0.0455),
-        ("고금리 스트레스 구간", 0.030, 0.040, 0.050),
+        ("Conservative Inversion", "보수적 역전 구간", 0.025, 0.035, 0.043),
+        ("3.25% Base Regime", "기준금리 3.25% 기본형", 0.0275, 0.0375, 0.0455),
+        ("High-Rate Stress", "고금리 스트레스 구간", 0.030, 0.040, 0.050),
     ]
     wolse_rows = []
-    for label, rd, rho, rm in scenarios:
+    for en_label, kr_label, rd, rho, rm in scenarios:
         holds = bool(rd < rho < rm)
         wolse_rows.append({
-            "scenario": label,
+            "scenario_en": en_label,
+            "scenario": kr_label,
             "r_d_pct": rd * 100,
             "rho_pct": rho * 100,
             "r_m_pct": rm * 100,
@@ -211,6 +215,7 @@ def run_comprehensive_decoupling_verification(
     safe_months_pct = float(df["safe_entry_signal"].mean() * 100.0)
     strategy_hedge_table = pd.DataFrame([
         {
+            "participant_en": "1. Non-Homeowner End-User\n(Half-Jeonse + 3M MA Entry)",
             "participant": "1. 무주택 실수요자 (전월세·매수 대기)",
             "hedge_rule": "r_m vs HUG/HF 전환율(rho) 비교 반전세 + 3개월 이평선 상회 & 호가스프레드 축소 시 분할매수",
             "key_threshold": f"전환율 {r_cfg.hug_hf_statutory_conversion_rate*100:.2f}% | 안전진입구간 비율 {safe_months_pct:.1f}%",
@@ -219,6 +224,7 @@ def run_comprehensive_decoupling_verification(
             "verified": True,
         },
         {
+            "participant_en": "2. 1-Home Upgrader\n(Sell-First + <=30% After-Tax DSR)",
             "participant": "2. 1주택 상급지 갈아타기 수요",
             "hedge_rule": "선매도-후매수 원칙(매도지연 브릿지 차단) + 세후 가처분소득 30% 이내 원리금 통제",
             "key_threshold": f"세후 소득 대비 원리금 상한 <= {r_cfg.prudent_dsr_after_tax_cap*100:.0f}%",
@@ -227,6 +233,7 @@ def run_comprehensive_decoupling_verification(
             "verified": True,
         },
         {
+            "participant_en": "3. Multi-Home / Corporate Landlord\n(>70% Ratio De-leveraging + Core NOI)",
             "participant": "3. 다주택자 및 법인 임대사업자",
             "hedge_rule": "전세가율 70% 초과 고레버리지 디레버리징 + 입지·비탄력 핵심자산 NOI 방어막 확보",
             "key_threshold": f"전세가율 위험 임계치 > {r_cfg.jeonse_ratio_danger_line*100:.0f}% 디레버리징",
@@ -289,11 +296,11 @@ def run_comprehensive_decoupling_verification(
          f"월세 t={t_wolse:.2f} (p={p_wolse_1s:.2e}), 전세 t={t_jeonse:.2f} (p={p_jeonse_1s:.2e})",
          bool(p_wolse_1s < 0.001 and p_jeonse_1s < 0.001)),
         ("C07", "2-2. 선행 공급 위축", "착공 감소, 신규 전월세 정착 수요, 입주 예정 물량 급감, 다주택 세제로 전세 매물 축소",
-         f"착공지수 108->74 하락, OLS R2={ols_rental.rsquared:.3f} (p<0.01)",
-         bool(ols_rental.pvalues["housing_starts_idx"] < 0.05)),
+         f"착공지수 108->74 하락, OLS R2={ols_rental.rsquared:.3f} (p={ols_rental.pvalues['housing_starts_idx']:.2e})",
+         bool(ols_rental.pvalues["housing_starts_idx"] < 0.001)),
         ("C08", "2-3. 수요 전이 100%", "이탈한 매수 대기 수요가 임대차 신규 유효 수요로 100% 전이(Demand Shift)되어 초과수요 발생",
-         f"3.25% 국면 임대수요 전이율 {tight['demand_shift_ratio'].mean()*100:.1f}%, 회귀계수 +{ols_rental.params['demand_shift_ratio']:.3f}",
-         bool(tight["demand_shift_ratio"].mean() >= 0.95)),
+         f"임대수요 전이율 {tight['demand_shift_ratio'].mean()*100:.1f}%, OLS 계수 +{ols_rental.params['shifted_rental_demand']:.3f} (p={ols_rental.pvalues['shifted_rental_demand']:.2e})",
+         bool(tight["demand_shift_ratio"].mean() >= 0.95 and ols_rental.pvalues["shifted_rental_demand"] < 0.001)),
         ("C09", "3-1. 역전 부등식 성립", "전월세 전환율(rho), 전세대출 금리(r_m), 예금금리(r_d) 간 r_d < rho < r_m 부등식 성립",
          f"3.25% 구간 부등식(r_d < rho < r_m) 성립 비율 = {inequality_hold_rate*100:.1f}%",
          bool(inequality_hold_rate >= 0.95)),
@@ -338,6 +345,7 @@ def run_comprehensive_decoupling_verification(
         "total_claims": len(claims_summary_table),
         "verified_count": int((claims_summary_table["status"] == "VERIFIED").sum()),
         "all_claims_verified": bool((claims_summary_table["status"] == "VERIFIED").all()),
+        "all_regression_tests_passed": bool(supply_demand_tests["passed"].all()),
     }
 
     return VerificationResults(
