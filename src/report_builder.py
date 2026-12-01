@@ -26,8 +26,19 @@ def build_all_artifacts(results: VerificationResults, output_dir: Path) -> None:
     ax1.plot(df["date"], df["sale_price_idx"], label="Sale Price Index (100=2015)", color="#1E3A8A", linewidth=2.2)
     ax1.plot(df["date"], df["jeonse_price_idx"], label="Jeonse Price Index", color="#15803D", linewidth=2.0)
     ax1.plot(df["date"], df["wolse_price_idx"], label="Wolse (Monthly Rent) Index", color="#B91C1C", linewidth=2.5)
-    ax1.axvspan(pd.Timestamp("2024-08-01"), df["date"].max(), color="#FECACA", alpha=0.30, label="3.25% Base Rate Inversion Regime")
-    ax1.set_title("Chart 1: Long-Term Housing Decoupling & Transaction Freeze (2015-2026)", fontsize=13, fontweight="bold", pad=10)
+    ax1.axvspan(
+        pd.Timestamp("2024-08-01"),
+        df["date"].max(),
+        color="#FECACA",
+        alpha=0.30,
+        label="3.25% Base Rate Inversion Regime",
+    )
+    ax1.set_title(
+        "Chart 1: Long-Term Housing Decoupling & Transaction Freeze (2015-2026)",
+        fontsize=13,
+        fontweight="bold",
+        pad=10,
+    )
     ax1.set_ylabel("Price Index (2015.01 = 100)", fontsize=10.5)
     ax1.grid(True, linestyle="--", alpha=0.4)
     ax1.legend(loc="upper left", fontsize=9.5)
@@ -59,7 +70,12 @@ def build_all_artifacts(results: VerificationResults, output_dir: Path) -> None:
         alpha=0.35,
         label="Negative Carry (Cap Rate < r_m)",
     )
-    ax.set_title("Chart 2: Poterba User Cost Surge & Cap Rate Inversion (2015-2026)", fontsize=13, fontweight="bold", pad=10)
+    ax.set_title(
+        "Chart 2: Poterba User Cost Surge & Cap Rate Inversion (2015-2026)",
+        fontsize=13,
+        fontweight="bold",
+        pad=10,
+    )
     ax.set_ylabel("Annualized Rate (%)", fontsize=10.5)
     ax.grid(True, linestyle="--", alpha=0.4)
     ax.legend(loc="upper left", fontsize=9.5)
@@ -67,7 +83,7 @@ def build_all_artifacts(results: VerificationResults, output_dir: Path) -> None:
     plt.savefig(output_dir / "chart_2_poterba_user_cost_inversion.png")
     plt.close(fig)
 
-    # Chart 3: Wolse-fication Nash Equilibrium & Two-Tier Tail Risk (Pure English Labels - No Font Tofu)
+    # Chart 3: Wolse-fication Nash Equilibrium & Two-Tier Tail Risk
     fig, (ax_l, ax_r) = plt.subplots(1, 2, figsize=(13.8, 5.2), dpi=160)
     w_df = results.wolse_inversion_table
     x = np.arange(len(w_df))
@@ -76,8 +92,11 @@ def build_all_artifacts(results: VerificationResults, output_dir: Path) -> None:
     ax_l.bar(x + w / 2, w_df["landlord_annual_gain_manwon"], w, label="Landlord Gain (rho - r_d)", color="#DB2777")
     ax_l.set_xticks(x)
     ax_l.set_xticklabels(
-        [f"{r.scenario_en}\n(r_d:{r.r_d_pct:.2f}% < rho:{r.rho_pct:.2f}% < r_m:{r.r_m_pct:.2f}%)" for _, r in w_df.iterrows()],
-        fontsize=8.5,
+        [
+            f"{r.scenario_en}\n(r_d:{r.r_d_pct:.2f}%, rho:{r.rho_pct:.2f}%\nr_m:{r.r_m_pct:.2f}%)"
+            for _, r in w_df.iterrows()
+        ],
+        fontsize=8.2,
     )
     ax_l.set_title("Chart 3A: Wolse-fication Nash Equilibrium (300M KRW)", fontsize=11, fontweight="bold")
     ax_l.set_ylabel("Annual Cashflow Gain (10k KRW)")
@@ -86,8 +105,21 @@ def build_all_artifacts(results: VerificationResults, output_dir: Path) -> None:
 
     t_df = results.tail_risk_two_tier_df
     colors = ["#16A34A" if jr < 70.0 else "#DC2626" for jr in t_df["jeonse_ratio_pct"]]
-    ax_r.bar(t_df["jeonse_ratio_pct"].astype(str) + "%", t_df["two_tier_spread_manwon"], color=colors, width=0.55, label="Two-Tier Deposit Gap")
-    ax_r.plot(t_df["jeonse_ratio_pct"].astype(str) + "%", t_df["deposit_shortfall_manwon"], color="#111827", marker="o", linewidth=2.0, label="Reverse-Jeonse Shortfall")
+    ax_r.bar(
+        t_df["jeonse_ratio_pct"].astype(str) + "%",
+        t_df["two_tier_spread_manwon"],
+        color=colors,
+        width=0.55,
+        label="Two-Tier Deposit Gap",
+    )
+    ax_r.plot(
+        t_df["jeonse_ratio_pct"].astype(str) + "%",
+        t_df["deposit_shortfall_manwon"],
+        color="#111827",
+        marker="o",
+        linewidth=2.0,
+        label="Reverse-Jeonse Shortfall",
+    )
     ax_r.set_title("Chart 3B: Two-Tier Spread & >=70% Jeonse Ratio Tail Risk", fontsize=11, fontweight="bold")
     ax_r.set_xlabel("Jeonse-to-Sale Ratio (%)")
     ax_r.set_ylabel("Amount (10k KRW)")
@@ -97,7 +129,7 @@ def build_all_artifacts(results: VerificationResults, output_dir: Path) -> None:
     plt.savefig(output_dir / "chart_3_wolse_inversion_and_tail_risk.png")
     plt.close(fig)
 
-    # Chart 4: Duration & Cashflow Hedge Strategy Performance (Pure English Labels - No Font Tofu)
+    # Chart 4: Duration & Cashflow Hedge Strategy Performance
     fig, ax = plt.subplots(figsize=(12.2, 5.0), dpi=160)
     s_df = results.strategy_hedge_table
     y_pos = np.arange(len(s_df))
@@ -106,7 +138,12 @@ def build_all_artifacts(results: VerificationResults, output_dir: Path) -> None:
     ax.set_yticklabels(s_df["participant_en"], fontsize=9.5)
     ax.invert_yaxis()
     ax.set_xlabel("Annual Cashflow & Bridge-Loss Protection Benefit (10k KRW)")
-    ax.set_title("Chart 4: Duration & Cashflow Hedge Strategy Performance by Participant", fontsize=12.5, fontweight="bold", pad=10)
+    ax.set_title(
+        "Chart 4: Duration & Cashflow Hedge Strategy Performance by Participant",
+        fontsize=12.5,
+        fontweight="bold",
+        pad=10,
+    )
     for idx, row in s_df.iterrows():
         ax.text(
             row["expected_annual_benefit_manwon"] + 25,
