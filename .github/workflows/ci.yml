@@ -35,3 +35,9 @@ jobs:
       - name: Run pytest unit & hypothesis verification suite
         run: |
           pytest -v --tb=short
+
+      - name: Upload verification outputs
+        uses: actions/upload-artifact@v4
+        with:
+          name: decoupling-verification-outputs
+          path: outputs/
