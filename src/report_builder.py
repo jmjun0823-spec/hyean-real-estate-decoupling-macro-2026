@@ -98,6 +98,7 @@ def build_all_artifacts(results: VerificationResults, output_dir: Path) -> None:
         ],
         fontsize=8.2,
     )
+    ax_l.set_ylim(0, 345)
     ax_l.set_title("Chart 3A: Wolse-fication Nash Equilibrium (300M KRW)", fontsize=11, fontweight="bold")
     ax_l.set_ylabel("Annual Cashflow Gain (10k KRW)")
     ax_l.grid(True, axis="y", linestyle="--", alpha=0.4)
